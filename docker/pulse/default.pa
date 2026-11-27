@@ -1,0 +1,19 @@
+# Pikapi Meet Bot PulseAudio configuration — Echo-free virtual audio routing
+# Remote Google Meet audio -> meet_out_sink -> captured via parec (meet_out_sink.monitor)
+# Agent TTS PCM audio -> /tmp/pikapi-agent-mic.fifo -> agent_mic_source -> Chromium mic
+
+.fail
+
+load-module module-native-protocol-unix auth-anonymous=1
+
+# Sink for Chromium's remote Google Meet audio output
+load-module module-null-sink sink_name=meet_out_sink sink_properties=device.description="Pikapi_Meet_Out_Sink" format=s16le rate=16000 channels=1
+
+# Virtual microphone fed strictly by Fish Audio / Deepgram Aura PCM frames during SPEAKING turns
+load-module module-pipe-source source_name=agent_mic_source source_properties=device.description="Pikapi_Agent_Mic_Source" file=/tmp/pikapi-agent-mic.fifo format=s16le rate=16000 channels=1
+
+set-default-sink meet_out_sink
+set-default-source agent_mic_source
+
+# Prevent sink/source suspension causing audio hiccups
+# (intentionally omit module-suspend-on-idle)

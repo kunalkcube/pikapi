@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-canvas: #0f0f0f;
+  --color-canvas-deep: #000000;
+  --color-surface-card: #161616;
+  --color-surface-panel: #181818;
+  --color-surface-elevated: #222222;
+  --color-surface-strong: #2a2a2a;
+  --color-hairline-soft: #1f1f1f;
+  --color-hairline: #222222;
+  --color-hairline-strong: #333333;
+  --color-primary: #0007cd;
+  --color-primary-hover: #0c14e6;
+  --color-primary-active: #0005a3;
+  --color-primary-cobalt: #4d6bff;
+  --color-primary-glow: #1a26ff;
+  --color-ink: #ffffff;
+  --color-body: #a8a8a8;
+  --color-muted: #737373;
+  --color-faint: #525252;
+  --color-semantic-error: #e5484d;
+  --color-semantic-warning: #c99738;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    color-scheme: dark;
+    overflow-x: clip;
+  }
+
+  * {
+    border-color: var(--color-hairline);
+  }
+}
+
+.spotlight-hero {
+  background-image: radial-gradient(
+    640px circle at 50% 24%,
+    rgba(26, 38, 255, 0.16),
+    rgba(0, 7, 205, 0.05) 46%,
+    transparent 74%
+  );
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0f0f0f;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a2a2a;
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a3a;
+}

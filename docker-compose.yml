@@ -1,0 +1,262 @@
+name: pikapi
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    container_name: pikapi-postgres
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=30
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pikapi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pikapi}
+      POSTGRES_DB: ${POSTGRES_DB:-pikapi}
+    volumes:
+      - pikapi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-pikapi} -d $${POSTGRES_DB:-pikapi}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    container_name: pikapi-redis
+    restart: unless-stopped
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 48mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - pikapi_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: pikapi-api:local
+    container_name: pikapi-migrate
+    restart: "no"
+    mem_limit: 192m
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-pikapi}:${POSTGRES_PASSWORD:-pikapi}@postgres:5432/${POSTGRES_DB:-pikapi}
+    command: ["node", "packages/db/dist/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: pikapi-api:local
+    container_name: pikapi-api
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_OPTIONS: "--max-old-space-size=192"
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      API_HOST: "0.0.0.0"
+      API_PORT: "4000"
+      WEB_PORT: ${WEB_PORT:-3000}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      DATABASE_URL: postgres://${POSTGRES_USER:-pikapi}:${POSTGRES_PASSWORD:-pikapi}@postgres:5432/${POSTGRES_DB:-pikapi}
+      REDIS_URL: redis://redis:6379
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY}
+      SESSION_SECRET: ${SESSION_SECRET}
+      OWNER_EMAIL: ${OWNER_EMAIL}
+      DELEGATE_EMAIL: ${DELEGATE_EMAIL:-}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:-}
+      OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
+      VERLOC_BASE_URL: ${VERLOC_BASE_URL:-http://host.docker.internal:8787/v1}
+      VERLOC_API_KEY: ${VERLOC_API_KEY:-}
+      VERLOC_CLEF_MODEL: ${VERLOC_CLEF_MODEL:-cf/clef}
+      VERLOC_LIVE_MODEL: ${VERLOC_LIVE_MODEL:-wb/deepseek-ai/DeepSeek-V4.1-Flash-1017}
+      VERLOC_SYNTHESIS_MODEL: ${VERLOC_SYNTHESIS_MODEL:-wb/zai-org/GLM-5.3}
+      VERLOC_EMBEDDING_MODEL: ${VERLOC_EMBEDDING_MODEL:-vl/voyage/voyage-4-large}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      FISH_AUDIO_API_KEY: ${FISH_AUDIO_API_KEY:-}
+      FISH_AUDIO_VOICE_ID: ${FISH_AUDIO_VOICE_ID:-}
+      FISH_AUDIO_MODEL: ${FISH_AUDIO_MODEL:-s2.1-pro}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:3000/api/oauth/google/callback}
+      GOOGLE_WEBHOOK_CHANNEL_TOKEN: ${GOOGLE_WEBHOOK_CHANNEL_TOKEN:-}
+      NOVNC_PASSWORD: ${NOVNC_PASSWORD:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:4000
+    image: pikapi-web:local
+    container_name: pikapi-web
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    mem_limit: 192m
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=160"
+      API_INTERNAL_URL: http://api:4000
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  meet-bot:
+    build:
+      context: .
+      dockerfile: docker/meet-bot.Dockerfile
+    image: pikapi-meet-bot:local
+    container_name: pikapi-meet-bot
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 1280m
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NODE_OPTIONS: "--max-old-space-size=192"
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      DATABASE_URL: postgres://${POSTGRES_USER:-pikapi}:${POSTGRES_PASSWORD:-pikapi}@postgres:5432/${POSTGRES_DB:-pikapi}
+      REDIS_URL: redis://redis:6379
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY}
+      SESSION_SECRET: ${SESSION_SECRET}
+      OWNER_EMAIL: ${OWNER_EMAIL}
+      DELEGATE_EMAIL: ${DELEGATE_EMAIL:-}
+      VERLOC_BASE_URL: ${VERLOC_BASE_URL:-http://host.docker.internal:8787/v1}
+      VERLOC_API_KEY: ${VERLOC_API_KEY:-}
+      VERLOC_CLEF_MODEL: ${VERLOC_CLEF_MODEL:-cf/clef}
+      VERLOC_LIVE_MODEL: ${VERLOC_LIVE_MODEL:-wb/deepseek-ai/DeepSeek-V4.1-Flash-1017}
+      VERLOC_SYNTHESIS_MODEL: ${VERLOC_SYNTHESIS_MODEL:-wb/zai-org/GLM-5.3}
+      VERLOC_EMBEDDING_MODEL: ${VERLOC_EMBEDDING_MODEL:-vl/voyage/voyage-4-large}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      FISH_AUDIO_API_KEY: ${FISH_AUDIO_API_KEY:-}
+      FISH_AUDIO_VOICE_ID: ${FISH_AUDIO_VOICE_ID:-}
+      FISH_AUDIO_MODEL: ${FISH_AUDIO_MODEL:-s2.1-pro}
+      NOVNC_PASSWORD: ${NOVNC_PASSWORD:-}
+      NOVNC_PUBLIC_URL: ${NOVNC_PUBLIC_URL:-http://localhost}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      DELEGATE_USER_DATA_DIR: /data/delegate-profile
+    volumes:
+      - pikapi_delegate_profile:/data/delegate-profile
+    ports:
+      - "127.0.0.1:${NOVNC_PORT:-6080}:6080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pactl info >/dev/null 2>&1 && node -e \"const fs=require('node:fs');const self=new Set([String(process.pid),String(process.ppid)]);const ok=fs.readdirSync('/proc').some(p=>!self.has(p)&&/^\\\\d+$/.test(p)&&(() => {try{return fs.readFileSync('/proc/'+p+'/cmdline','utf8').split('\\0').includes('apps/meet-bot/dist/index.js');}catch{return false;}})());process.exit(ok?0:1);\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  pikapi_pgdata:
+  pikapi_redisdata:
+  pikapi_delegate_profile:
